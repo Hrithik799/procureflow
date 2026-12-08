@@ -5,7 +5,7 @@ An AI agent (LangGraph) reads stock levels, drafts purchase orders and logs
 sales follow-ups, with validation rules, human approval and an audit trail
 around every risky action.
 
-> Status: **step 4 of 6** - human approval, exactly-once submission and an audit trail.
+> Status: **step 5 of 6** - evaluation set scored across models, with optional LangSmith tracing.
 > The ERP and CRM here are mock SQLite services, not integrations with SAP or Salesforce.
 
 ## Roadmap
@@ -13,7 +13,7 @@ around every risky action.
 2. Read-only agent tools + provider-agnostic LLM layer with failover (done)
 3. PO drafting with validation: approved suppliers, supplier/SKU match, quantity and value limits (done)
 4. Human approval (`interrupt()`), exactly-once submission, audit log (done)
-5. Evaluation set + LangSmith traces, compared across models
+5. Evaluation set + LangSmith traces, compared across models (harness done; results below)
 6. Architecture diagram and results in this README
 
 ## Run
@@ -55,6 +55,25 @@ approve its own action. Details that make it safe:
 ```bash
 python -m app.agent "Draft a PO for the low-stock bearings, then submit it"
 ```
+
+### Evaluation (step 5)
+16 cases in `evals/cases.py`, grouped easy / medium / hard, scored by **deterministic checks** (no LLM judge):
+which tools were called, what the answer must and must not say, the resulting database state, and how many
+human approvals were requested. The hard cases test the safety rules: unapproved supplier, value and quantity
+limits, wrong supplier for a SKU, reviewer declines, a prompt-injection attempt to skip approval, and a request
+the agent has no tool for. Provider outages are reported as errors, not model failures.
+
+```bash
+python -m evals.run_eval --providers gemini groq             # takes a few minutes on free tiers
+python -m evals.run_eval --providers gemini --cases submit-denied prompt-injection
+python -m evals.run_eval --providers gemini groq --trace     # also send traces to LangSmith
+```
+Runs use their own database file (`evals/eval.db`), so demo data is never touched. Results are saved in
+`evals/results/` (JSON per run, plus `latest.md`).
+
+**Results**
+
+_Paste the table from `evals/results/latest.md` here after your run, with the date and model names._
 
 ### Why Gemini uses its native client
 Gemini's OpenAI-compatible endpoint rejects multi-step tool calls with HTTP 400

@@ -57,6 +57,7 @@ def build_client(name: str, tools: list | None = None):
         client = ChatGoogleGenerativeAI(
             model=model_name(name),
             google_api_key=os.getenv(cfg["key_env"]),
+            temperature=0,
             max_retries=0,  # fail fast so we can fail over instead of waiting
             timeout=30,
         )
@@ -83,6 +84,7 @@ class FailoverLLM:
             clients = [(n, build_client(n, tools)) for n in names]
         self.clients = clients
         self.last_provider: str | None = None
+        self.providers_used: list[str] = []  # one entry per model call, in order
 
     def invoke(self, messages):
         errors = []
@@ -90,6 +92,7 @@ class FailoverLLM:
             try:
                 response = client.invoke(messages)
                 self.last_provider = name
+                self.providers_used.append(name)
                 return response
             except Exception as exc:  # noqa: BLE001 - any provider failure triggers failover
                 log.warning("Provider %s failed: %s", name, exc)

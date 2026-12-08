@@ -65,23 +65,36 @@ def cli_approve(request: dict) -> dict:
     return {"approved": approved, "reviewer": reviewer}
 
 
-def ask(question: str, llm=None, approve_fn=cli_approve) -> tuple[str, str | None]:
-    llm = llm or FailoverLLM(tools=AGENT_TOOLS)
+def run_agent(question: str, llm, approve_fn=cli_approve, metadata: dict | None = None,
+              tags: list[str] | None = None) -> dict:
+    """Run one question through the graph, handling human-approval pauses.
+    Returns the messages, the final answer and every approval request that was raised."""
     app = build_graph(llm, checkpointer=MemorySaver())
-    config = {"recursion_limit": 12, "configurable": {"thread_id": str(uuid.uuid4())}}
+    config = {"recursion_limit": 12, "configurable": {"thread_id": str(uuid.uuid4())},
+              "metadata": metadata or {}, "tags": tags or []}
     result = app.invoke({"messages": [("user", question)]}, config)
+    approvals: list[dict] = []
     for _ in range(5):  # the graph pauses here whenever a human decision is needed
         pending = result.get("__interrupt__")
         if not pending:
             break
         request = pending[0].value
+        approvals.append(request)
         audit.log("agent", "po_submit_requested", {"po_id": request["po_id"], "total": request["total"]})
         result = app.invoke(Command(resume=approve_fn(request)), config)
-    provider = getattr(llm, "last_provider", None)
-    return text_of(result["messages"][-1].content), provider
+    return {"messages": result["messages"], "answer": text_of(result["messages"][-1].content),
+            "approvals": approvals}
+
+
+def ask(question: str, llm=None, approve_fn=cli_approve) -> tuple[str, str | None]:
+    llm = llm or FailoverLLM(tools=AGENT_TOOLS)
+    run = run_agent(question, llm, approve_fn)
+    used = getattr(llm, "providers_used", None)
+    provider = ", ".join(dict.fromkeys(used)) if used else getattr(llm, "last_provider", None)
+    return run["answer"], provider
 
 
 if __name__ == "__main__":
     q = " ".join(sys.argv[1:]) or "Which items are low on stock, and are their suppliers approved?"
     answer, provider = ask(q)
-    print(f"[answered by: {provider}]\n{answer}")
+    print(f"[providers used: {provider}]\n{answer}")
