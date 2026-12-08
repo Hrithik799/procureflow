@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 
+from app import audit
+from app import po as po_service
 from app.db import get_conn, init_db
 
 
@@ -60,6 +62,19 @@ def get_item(sku: str) -> dict:
 @app.get("/erp/purchase-orders")
 def list_purchase_orders() -> list[dict]:
     return _rows("SELECT * FROM purchase_orders ORDER BY id DESC")
+
+
+@app.get("/erp/purchase-orders/{po_id}")
+def get_purchase_order(po_id: int) -> dict:
+    po = po_service.get_po(po_id)
+    if po is None:
+        raise HTTPException(status_code=404, detail=f"Unknown purchase order {po_id}")
+    return po
+
+
+@app.get("/erp/audit-log")
+def audit_log(limit: int = 50) -> list[dict]:
+    return audit.recent(limit)
 
 
 # ---------------- CRM ----------------

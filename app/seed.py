@@ -41,6 +41,7 @@ def seed(reset: bool = True) -> None:
             for table in ("audit_log", "po_lines", "purchase_orders",
                           "deals", "customers", "inventory", "suppliers"):
                 conn.execute(f"DELETE FROM {table}")
+            conn.execute("DELETE FROM sqlite_sequence")  # restart PO and audit numbering from 1
         conn.executemany("INSERT INTO suppliers VALUES (?,?,?,?,?)", SUPPLIERS)
         conn.executemany("INSERT INTO inventory VALUES (?,?,?,?,?,?)", INVENTORY)
         conn.executemany("INSERT INTO customers VALUES (?,?,?)", CUSTOMERS)

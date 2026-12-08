@@ -1,9 +1,10 @@
-"""Agent tools. Reads are free; the only write is creating a DRAFT purchase order,
-and every draft passes deterministic validation first. No tool can submit or approve."""
+"""Agent tools. Reads are free; drafting is validated; SUBMITTING pauses the graph and waits for a
+human decision. The model has no tool that approves, and cannot produce the human's answer."""
 from langchain_core.tools import tool
+from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
-from app import po, queries
+from app import audit, po, queries
 
 
 @tool
@@ -60,4 +61,23 @@ def draft_purchase_order(supplier_id: int, lines: list[POLineInput]) -> dict:
     return po.draft_po(supplier_id, [l if isinstance(l, dict) else l.model_dump() for l in lines])
 
 
-AGENT_TOOLS = READ_ONLY_TOOLS + [suggest_reorder_quantities, draft_purchase_order]
+@tool
+def submit_purchase_order(po_id: int) -> dict:
+    """Submit a DRAFT purchase order. A human reviewer is asked to approve first, and you
+    cannot approve or bypass that step. If the reviewer declines, nothing is submitted."""
+    preview, problem = po.precheck_submit(po_id)  # read-only; this code runs again on resume
+    if problem:
+        return problem
+    decision = interrupt({
+        "type": "approval_request", "po_id": po_id, "supplier": preview["supplier_name"],
+        "total": preview["total"], "lines": preview["lines"],
+    })
+    reviewer = decision.get("reviewer") if isinstance(decision, dict) else None
+    if not (isinstance(decision, dict) and decision.get("approved") is True and reviewer):
+        audit.log(reviewer or "reviewer", "po_denied", {"po_id": po_id})
+        return {"status": "not_submitted", "reason": "The human reviewer did not approve this purchase order."}
+    audit.log(reviewer, "po_approved", {"po_id": po_id})
+    return po.submit_po(po_id, approved_by=reviewer)
+
+
+AGENT_TOOLS = READ_ONLY_TOOLS + [suggest_reorder_quantities, draft_purchase_order, submit_purchase_order]

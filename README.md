@@ -5,14 +5,14 @@ An AI agent (LangGraph) reads stock levels, drafts purchase orders and logs
 sales follow-ups, with validation rules, human approval and an audit trail
 around every risky action.
 
-> Status: **step 3 of 6** - agent drafts purchase orders behind deterministic validation.
+> Status: **step 4 of 6** - human approval, exactly-once submission and an audit trail.
 > The ERP and CRM here are mock SQLite services, not integrations with SAP or Salesforce.
 
 ## Roadmap
 1. Mock ERP/CRM data + FastAPI endpoints (done)
 2. Read-only agent tools + provider-agnostic LLM layer with failover (done)
 3. PO drafting with validation: approved suppliers, supplier/SKU match, quantity and value limits (done)
-4. Human approval (`interrupt()`), idempotency keys, audit log
+4. Human approval (`interrupt()`), exactly-once submission, audit log (done)
 5. Evaluation set + LangSmith traces, compared across models
 6. Architecture diagram and results in this README
 
@@ -41,6 +41,21 @@ every SKU must exist and belong to that supplier, quantities must be positive wh
 within `MAX_LINE_QTY`, and the total must be within `MAX_PO_VALUE`. Reorder quantities come from
 code (`suggest_reorder_quantities`), not from the model's arithmetic.
 
+### Human approval, exactly-once submission, audit log (step 4)
+`submit_purchase_order` pauses the LangGraph run with `interrupt()` and shows a human reviewer the
+supplier, lines and total. The graph resumes only with the reviewer's decision, so the model cannot
+approve its own action. Details that make it safe:
+- Checks run read-only **before** asking the human, and again **at submit time** (data may have changed).
+- Submission is an atomic `draft -> submitted` compare-and-set plus a unique idempotency key, so a retry or
+  double call cannot submit twice.
+- Every step is written to `audit_log`: `po_drafted`, `po_draft_rejected`, `po_submit_requested`,
+  `po_approved` / `po_denied`, `po_submitted`, `po_submit_rejected`. View it at `GET /erp/audit-log`.
+- A reviewer name is mandatory; it is recorded as the actor on approval and submission.
+
+```bash
+python -m app.agent "Draft a PO for the low-stock bearings, then submit it"
+```
+
 ### Why Gemini uses its native client
 Gemini's OpenAI-compatible endpoint rejects multi-step tool calls with HTTP 400
 ("missing a thought_signature") because the OpenAI client drops that field.
@@ -55,5 +70,7 @@ Model names change: override them in `.env` (`GEMINI_MODEL`, `GROQ_MODEL`) if a 
 | GET | `/erp/inventory/low-stock` | Items below reorder level, with supplier approval flag |
 | GET | `/erp/inventory/{sku}` | One item |
 | GET | `/erp/purchase-orders` | POs |
+| GET | `/erp/purchase-orders/{id}` | One PO with its lines |
+| GET | `/erp/audit-log?limit=50` | Recent audit entries |
 | GET | `/crm/customers` | Customers |
 | GET | `/crm/deals?stage=...` | Deals |

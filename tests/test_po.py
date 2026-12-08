@@ -81,10 +81,10 @@ def test_tool_accepts_structured_lines():
     assert out["status"] == "draft" and out["total"] == 4200.0
 
 
-def test_no_tool_can_submit_or_approve():
+def test_no_tool_can_approve_or_bypass_review():
     names = {t.name for t in AGENT_TOOLS}
-    assert "draft_purchase_order" in names
-    assert not any(w in n for n in names for w in ("submit", "approve", "send", "delete", "update"))
+    assert {"draft_purchase_order", "submit_purchase_order"} <= names
+    assert not any(w in n for n in names for w in ("approve", "send", "delete", "update"))
 
 
 class RiskyScriptedLLM:
