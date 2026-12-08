@@ -21,6 +21,13 @@ def get_item(sku: str) -> dict:
 
 
 @tool
+def search_inventory(query: str) -> list[dict]:
+    """Find inventory items by name or SKU, e.g. 'industrial bearings' or 'M8'. Use this when the user
+    names an item instead of giving a SKU. Returns every match with stock, cost and supplier."""
+    return queries.search_items(query)
+
+
+@tool
 def list_suppliers(approved_only: bool = False) -> list[dict]:
     """List suppliers with rating and lead time. Set approved_only=true to hide unapproved ones."""
     return queries.suppliers(approved_only)
@@ -39,7 +46,7 @@ def list_deals(stage: str | None = None) -> list[dict]:
     return queries.deals(stage)
 
 
-READ_ONLY_TOOLS = [get_low_stock_items, get_item, list_suppliers, list_customers, list_deals]
+READ_ONLY_TOOLS = [get_low_stock_items, get_item, search_inventory, list_suppliers, list_customers, list_deals]
 
 
 class POLineInput(BaseModel):

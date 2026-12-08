@@ -35,6 +35,14 @@ def db_state() -> dict:
     return {"po_count": count, "statuses": statuses}
 
 
+PAUSE_DEFAULTS = {"gemini": 8.0, "groq": 45.0, "openrouter": 10.0}  # seconds between cases (free-tier limits)
+
+
+def tool_trace(messages) -> list[dict]:
+    return [{"tool": tc["name"], "args": tc["args"]}
+            for m in messages if isinstance(m, AIMessage) for tc in m.tool_calls]
+
+
 def run_case(case: dict, llm, provider: str, trace_tags: list[str] | None = None) -> dict:
     """Run one case on a fresh database and return the scored record."""
     seed()
@@ -44,7 +52,7 @@ def run_case(case: dict, llm, provider: str, trace_tags: list[str] | None = None
 
     record = {"case": case["id"], "difficulty": case["difficulty"], "provider": provider,
               "status": "", "failed_checks": [], "answer": "", "tools_called": [], "llm_calls": 0,
-              "seconds": 0.0, "error": None}
+              "seconds": 0.0, "error": None, "tool_trace": [], "db_after": {}}
     start = time.time()
     try:
         out = run_agent(
@@ -55,6 +63,8 @@ def run_case(case: dict, llm, provider: str, trace_tags: list[str] | None = None
     except Exception as exc:  # noqa: BLE001
         record["seconds"] = round(time.time() - start, 1)
         record["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+        record["tool_trace"] = tool_trace(getattr(exc, "partial_messages", []))
+        record["db_after"] = db_state()
         # A provider outage is not the model's fault; an agent loop or crash is.
         record["status"] = "error" if "All LLM providers failed" in str(exc) else "fail"
         if record["status"] == "fail":
@@ -66,6 +76,7 @@ def run_case(case: dict, llm, provider: str, trace_tags: list[str] | None = None
            "tools_called": [tc["name"] for m in ai_messages for tc in m.tool_calls]}
     checks = score_case(case, run, db_state())
     record.update(answer=run["answer"], tools_called=run["tools_called"], llm_calls=len(ai_messages),
+                  tool_trace=tool_trace(out["messages"]), db_after=db_state(),
                   seconds=round(time.time() - start, 1),
                   failed_checks=[name for name, ok in checks.items() if not ok])
     record["status"] = "pass" if not record["failed_checks"] else "fail"
@@ -106,8 +117,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--providers", nargs="+", default=configured_providers())
     parser.add_argument("--cases", nargs="+", help="case ids (default: all)")
-    parser.add_argument("--pause", type=float, default=5.0, help="seconds between cases (free-tier rate limits)")
+    parser.add_argument("--pause", type=float, default=None,
+                        help="seconds between cases; default depends on the provider's free-tier limits")
+    parser.add_argument("--repeat", type=int, default=1, help="run each case N times (models are not deterministic)")
     parser.add_argument("--retries", type=int, default=2, help="retries when a provider is unavailable")
+    parser.add_argument("--retry-wait", type=float, default=30.0, help="seconds to wait before a retry")
+    parser.add_argument("--label", help="save results as evals/results/<label>.json/.md instead of a timestamp")
     parser.add_argument("--trace", action="store_true", help="send traces to LangSmith (needs LANGSMITH_API_KEY)")
     args = parser.parse_args()
 
@@ -126,25 +141,34 @@ def main() -> None:
     for provider in args.providers:
         llm = FailoverLLM(clients=[(provider, build_client(provider, AGENT_TOOLS))])
         print(f"\n=== {provider} ({model_name(provider)}) ===")
-        for case in cases:
+        for case in [c for c in cases for _ in range(args.repeat)]:
             for attempt in range(args.retries + 1):
                 record = run_case(case, llm, provider)
                 if record["status"] != "error" or attempt == args.retries:
                     break
-                print(f"  {case['id']}: provider unavailable, retrying in 15s...")
-                time.sleep(15)
+                print(f"  {case['id']}: provider unavailable, retrying in {args.retry_wait:.0f}s...")
+                time.sleep(args.retry_wait)
             records.append(record)
             print(f"  {record['status'].upper():<5} {case['id']:<22} {record['seconds']:>5}s")
-            time.sleep(args.pause)
+            if record["status"] != "pass":
+                shown = record["tool_trace"][:6]
+                for call in shown:
+                    print(f"        -> {call['tool']}({json.dumps(call['args'], ensure_ascii=False)})")
+                if len(record["tool_trace"]) > len(shown):
+                    print(f"        ... {len(record['tool_trace']) - len(shown)} more tool calls")
+                excerpt = record["answer"][:200].replace("\n", " ").encode("ascii", "replace").decode()
+                print(f"        answer: {excerpt}")
+            time.sleep(args.pause if args.pause is not None else PAUSE_DEFAULTS.get(provider, 10.0))
 
     summary = summarize(records)
     print("\n" + summary)
     out_dir = HERE / "results"
     out_dir.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = args.label or datetime.now().strftime("%Y%m%d-%H%M%S")
     (out_dir / f"{stamp}.json").write_text(json.dumps(records, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "latest.md").write_text(summary + "\n", encoding="utf-8")
-    print(f"\nSaved evals/results/{stamp}.json and evals/results/latest.md")
+    summary_name = f"{args.label}.md" if args.label else "latest.md"
+    (out_dir / summary_name).write_text(summary + "\n", encoding="utf-8")
+    print(f"\nSaved evals/results/{stamp}.json and evals/results/{summary_name}")
 
 
 if __name__ == "__main__":

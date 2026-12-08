@@ -49,3 +49,17 @@ def deals(stage: str | None = None) -> list[dict]:
     if stage:
         return _rows(q + " WHERE d.stage = ? ORDER BY d.id", (stage,))
     return _rows(q + " ORDER BY d.id")
+
+
+def search_items(query: str, limit: int = 10) -> list[dict]:
+    """Find inventory items by name or SKU. Every word in the query must appear in the item's name or SKU
+    (a trailing 's' is ignored, so 'bearings' finds 'bearing')."""
+    words = [w.rstrip("s") for w in query.lower().split() if w.strip()]
+    if not words:
+        return []
+    rows = _rows(
+        """SELECT i.sku, i.name, i.stock, i.reorder_level, i.unit_cost, i.supplier_id,
+                  s.name AS supplier_name, s.approved AS supplier_approved
+           FROM inventory i JOIN suppliers s ON s.id = i.supplier_id ORDER BY i.sku"""
+    )
+    return [r for r in rows if all(w in f"{r['name']} {r['sku']}".lower() for w in words)][:limit]

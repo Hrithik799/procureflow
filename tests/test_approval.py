@@ -118,3 +118,17 @@ def test_api_exposes_po_detail_and_audit_log():
     assert po["status"] == "draft" and po["lines"][0]["sku"] == "SKU-1001"
     assert client.get("/erp/purchase-orders/99").status_code == 404
     assert client.get("/erp/audit-log").json()[0]["action"] == "po_drafted"
+
+
+def test_reviewer_sees_the_original_request_and_it_is_audited():
+    draft_po(2, [{"sku": "SKU-1001", "qty": 10}])
+    seen = {}
+
+    def approve(request):
+        seen.update(request)
+        return {"approved": False, "reviewer": "asha"}
+
+    ask("Please submit PO 1 for the bolts", llm=SubmitLLM(), approve_fn=approve)
+    assert seen["user_request"] == "Please submit PO 1 for the bolts"
+    entry = next(r for r in audit.recent(20) if r["action"] == "po_submit_requested")
+    assert "Please submit PO 1 for the bolts" in entry["detail"]

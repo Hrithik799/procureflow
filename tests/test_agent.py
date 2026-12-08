@@ -60,7 +60,7 @@ def test_failover_raises_when_all_fail():
 
 def test_only_read_only_tools_are_exposed():
     names = {t.name for t in READ_ONLY_TOOLS}
-    assert names == {"get_low_stock_items", "get_item", "list_suppliers", "list_customers", "list_deals"}
+    assert names == {"get_low_stock_items", "get_item", "search_inventory", "list_suppliers", "list_customers", "list_deals"}
     assert not any(w in n for n in names for w in ("create", "update", "delete", "send"))
 
 

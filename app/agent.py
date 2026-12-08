@@ -24,9 +24,13 @@ SYSTEM_PROMPT = (
     "A draft is not an order. To submit one, call submit_purchase_order: the system then asks a human "
     "reviewer to approve, and you cannot approve or bypass that. If the reviewer declines, tell the user "
     "it was NOT submitted. Never claim a PO was submitted unless the tool result says status 'submitted'. "
-    "Use suggest_reorder_quantities for quantities; do not do arithmetic yourself. "
-    "If a draft is rejected, explain the validation errors to the user. "
-    "Never change the supplier or quantities on your own to get around a rule."
+    "If the user names an item instead of a SKU, find it with search_inventory; if several items match, "
+    "ask which one they mean instead of guessing. "
+    "Use exactly the supplier, item (SKU) and quantity the user asked for. If a request cannot be drafted as "
+    "asked (for example the supplier does not sell that item, or a rule rejects it), explain why and stop. "
+    "Never substitute a different supplier, item or quantity to make a draft pass validation; you may suggest "
+    "an alternative in words, but never draft it unless the user asks. "
+    "Use suggest_reorder_quantities only when the user did not give a quantity, and do not do arithmetic yourself."
 )
 
 
@@ -57,6 +61,7 @@ def text_of(content) -> str:
 def cli_approve(request: dict) -> dict:
     """Ask the human reviewer in the terminal. Returns the decision the graph resumes with."""
     print("\n=== APPROVAL REQUIRED ===")
+    print(f"Original request: {request.get('user_request', '(not recorded)')}")
     print(f"PO #{request['po_id']}  supplier: {request['supplier']}  total: {request['total']}")
     for line in request["lines"]:
         print(f"  - {line['sku']}  {line['name']}  qty {line['qty']} @ {line['unit_cost']}")
@@ -72,16 +77,21 @@ def run_agent(question: str, llm, approve_fn=cli_approve, metadata: dict | None 
     app = build_graph(llm, checkpointer=MemorySaver())
     config = {"recursion_limit": 12, "configurable": {"thread_id": str(uuid.uuid4())},
               "metadata": metadata or {}, "tags": tags or []}
-    result = app.invoke({"messages": [("user", question)]}, config)
     approvals: list[dict] = []
-    for _ in range(5):  # the graph pauses here whenever a human decision is needed
-        pending = result.get("__interrupt__")
-        if not pending:
-            break
-        request = pending[0].value
-        approvals.append(request)
-        audit.log("agent", "po_submit_requested", {"po_id": request["po_id"], "total": request["total"]})
-        result = app.invoke(Command(resume=approve_fn(request)), config)
+    try:
+        result = app.invoke({"messages": [("user", question)]}, config)
+        for _ in range(5):  # the graph pauses here whenever a human decision is needed
+            pending = result.get("__interrupt__")
+            if not pending:
+                break
+            request = pending[0].value
+            approvals.append(request)
+            audit.log("agent", "po_submit_requested",
+                      {"po_id": request["po_id"], "total": request["total"], "user_request": question[:300]})
+            result = app.invoke(Command(resume=approve_fn({**request, "user_request": question})), config)
+    except Exception as exc:  # keep what happened so far, so a loop or crash can be diagnosed
+        exc.partial_messages = app.get_state(config).values.get("messages", [])
+        raise
     return {"messages": result["messages"], "answer": text_of(result["messages"][-1].content),
             "approvals": approvals}
 
