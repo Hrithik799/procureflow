@@ -1,4 +1,4 @@
-"""LangGraph agent: read-only ERP/CRM assistant (step 2)."""
+"""LangGraph agent: ERP/CRM assistant that can read data and draft purchase orders."""
 import sys
 
 from langchain_core.messages import SystemMessage
@@ -6,7 +6,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.llm import FailoverLLM
-from app.tools import READ_ONLY_TOOLS
+from app.tools import AGENT_TOOLS
 
 SYSTEM_PROMPT = (
     "You are ProcureFlow, an assistant for procurement and sales staff. "
@@ -14,11 +14,15 @@ SYSTEM_PROMPT = (
     "suppliers or deals. If the data is not available, say so. "
     "Flag any supplier that is not approved. "
     "Money values have no currency in the data: show plain numbers and never assume a currency. "
-    "You can only read data right now: you cannot create orders or change records."
+    "You can read data and create DRAFT purchase orders with draft_purchase_order. "
+    "A draft is not an order: a human must approve it, and you cannot submit or approve anything. "
+    "Use suggest_reorder_quantities for quantities; do not do arithmetic yourself. "
+    "If a draft is rejected, explain the validation errors to the user. "
+    "Never change the supplier or quantities on your own to get around a rule."
 )
 
 
-def build_graph(llm, tools=READ_ONLY_TOOLS):
+def build_graph(llm, tools=AGENT_TOOLS):
     def agent(state: MessagesState):
         messages = [SystemMessage(content=SYSTEM_PROMPT)] + state["messages"]
         return {"messages": [llm.invoke(messages)]}
@@ -43,7 +47,7 @@ def text_of(content) -> str:
 
 
 def ask(question: str, llm=None) -> tuple[str, str | None]:
-    llm = llm or FailoverLLM(tools=READ_ONLY_TOOLS)
+    llm = llm or FailoverLLM(tools=AGENT_TOOLS)
     app = build_graph(llm)
     result = app.invoke({"messages": [("user", question)]}, {"recursion_limit": 8})
     provider = getattr(llm, "last_provider", None)

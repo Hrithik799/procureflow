@@ -9,7 +9,7 @@ def _rows(query: str, params: tuple = ()) -> list[dict]:
 
 def low_stock() -> list[dict]:
     return _rows(
-        """SELECT i.sku, i.name, i.stock, i.reorder_level, i.unit_cost,
+        """SELECT i.sku, i.name, i.stock, i.reorder_level, i.unit_cost, i.supplier_id,
                   s.name AS supplier_name, s.approved AS supplier_approved
            FROM inventory i JOIN suppliers s ON s.id = i.supplier_id
            WHERE i.stock < i.reorder_level
@@ -24,6 +24,11 @@ def item(sku: str) -> dict | None:
            WHERE i.sku = ?""",
         (sku,),
     )
+    return rows[0] if rows else None
+
+
+def supplier(supplier_id: int) -> dict | None:
+    rows = _rows("SELECT * FROM suppliers WHERE id = ?", (supplier_id,))
     return rows[0] if rows else None
 
 

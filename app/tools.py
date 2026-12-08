@@ -1,8 +1,9 @@
-"""Agent tools. Step 2 exposes READ-ONLY tools only; write tools arrive in steps 3-4
-behind validation and human approval."""
+"""Agent tools. Reads are free; the only write is creating a DRAFT purchase order,
+and every draft passes deterministic validation first. No tool can submit or approve."""
 from langchain_core.tools import tool
+from pydantic import BaseModel, Field
 
-from app import queries
+from app import po, queries
 
 
 @tool
@@ -38,3 +39,25 @@ def list_deals(stage: str | None = None) -> list[dict]:
 
 
 READ_ONLY_TOOLS = [get_low_stock_items, get_item, list_suppliers, list_customers, list_deals]
+
+
+class POLineInput(BaseModel):
+    sku: str = Field(description="Inventory SKU, e.g. SKU-1001")
+    qty: int = Field(description="Quantity to order: a positive whole number")
+
+
+@tool
+def suggest_reorder_quantities() -> list[dict]:
+    """Suggested reorder quantities for all low-stock items, grouped by supplier.
+    Use these numbers instead of calculating quantities yourself."""
+    return po.suggest_reorders()
+
+
+@tool
+def draft_purchase_order(supplier_id: int, lines: list[POLineInput]) -> dict:
+    """Create a DRAFT purchase order for ONE supplier. This does not submit or send anything.
+    The draft is checked by validation rules; if it is rejected, the errors explain why."""
+    return po.draft_po(supplier_id, [l if isinstance(l, dict) else l.model_dump() for l in lines])
+
+
+AGENT_TOOLS = READ_ONLY_TOOLS + [suggest_reorder_quantities, draft_purchase_order]

@@ -4,7 +4,7 @@ Run:  python -m app.llm_check
 import time
 
 from app.llm import build_client, configured_providers, model_name
-from app.tools import READ_ONLY_TOOLS
+from app.tools import AGENT_TOOLS
 
 
 def main() -> None:
@@ -20,7 +20,7 @@ def main() -> None:
         try:
             build_client(name).invoke("Reply with the single word OK.")
             ping = "ok"
-            resp = build_client(name, READ_ONLY_TOOLS).invoke(
+            resp = build_client(name, AGENT_TOOLS).invoke(
                 "Which inventory items are below their reorder level? Use your tools."
             )
             tool = "ok" if resp.tool_calls else "NO TOOL"
